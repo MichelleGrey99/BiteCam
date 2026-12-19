@@ -46,8 +46,6 @@ class ClipWriter(
     private var firstVideoPts = -1L
     private var lastVideoPts = 0L
     private var videoCount = 0
-    private var audioOffsetUs = 0L
-    private var audioChecked = false
 
     private val thread = Thread({ loop() }, "ClipWriter").apply { start() }
 
@@ -100,8 +98,6 @@ class ClipWriter(
             firstVideoPts = -1L
             lastVideoPts = 0L
             videoCount = 0
-            audioOffsetUs = 0L
-            audioChecked = false
         } catch (e: Exception) {
             Log.e(TAG, "begin failed", e)
             onError("Couldn't save the clip: ${e.message}")
@@ -114,17 +110,8 @@ class ClipWriter(
         val track = if (job.isVideo) vTrack else aTrack
         if (track < 0) return
         val s = job.sample
-        var pts = s.ptsUs
-        if (!job.isVideo) {
-            // Safety net: if sound and picture are on different clocks, line the sound up with the picture.
-            if (!audioChecked && firstVideoPts >= 0) {
-                audioChecked = true
-                if (kotlin.math.abs(pts - lastVideoPts) > 3_000_000L) audioOffsetUs = lastVideoPts - pts
-            }
-            if (!audioChecked) return
-            pts += audioOffsetUs
-            if (pts < firstVideoPts) return
-        }
+        val pts = s.ptsUs
+        if (!job.isVideo && (firstVideoPts < 0 || pts < firstVideoPts)) return
         val info = MediaCodec.BufferInfo()
         info.set(0, s.data.size, pts, s.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME)
         try {

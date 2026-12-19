@@ -61,6 +61,7 @@ class CameraService : Service() {
         private const val NOTIF_ID = 7
         private const val CHANNEL = "bitecam"
         private const val TAG = "CameraService"
+        private const val CAL_FRAMES = 20
 
         @Volatile var instance: CameraService? = null
             private set
@@ -149,7 +150,8 @@ class CameraService : Service() {
     @Volatile private var deviceRotation = -1
     /** How the phone is physically held (0/90/180/270, clockwise), from the motion sensor. -1 = unknown. */
     @Volatile private var physicalOrientation = -1
-    private var clockChecked = false
+    @Volatile private var videoOffsetUs = Long.MIN_VALUE
+    @Volatile private var calFrames = 0
     private var orientationListener: OrientationEventListener? = null
     private var lastPress = 0L
 
@@ -355,7 +357,8 @@ class CameraService : Service() {
         }
         pipelineOn = true
         cameraReady = false
-        clockChecked = false
+        videoOffsetUs = Long.MIN_VALUE
+        calFrames = 0
         main.post { startOrientationSensor() }
         try {
             val cm = getSystemService(CameraManager::class.java)
@@ -399,7 +402,7 @@ class CameraService : Service() {
                 videoFormat = null; audioFormat = null
             }
             startEncoder(vs)
-            startAudio(bootClock)
+            startAudio(false)
             cm.openCamera(id, stateCallback, camHandler)
         } catch (e: Exception) {
             Log.e(TAG, "startPipeline", e)
@@ -601,8 +604,8 @@ class CameraService : Service() {
         }
     }
 
-    private fun onVideoSample(s: Sample) {
-        if (!clockChecked) checkCameraClock(s.ptsUs)
+    private fun onVideoSample(raw: Sample) {
+        val s = retime(raw) ?: return
         synchronized(lock) {
             videoRing.add(s)
             videoRing.trimVideo(if (preRollOn) PRE_ROLL_US else 0L)
@@ -613,20 +616,32 @@ class CameraService : Service() {
     }
 
     /**
-     * Phones don't always report honestly which clock the camera uses. Compare the first
-     * frame's time with both clocks and stamp the sound with whichever one matches.
+     * Sound is always stamped with the phone's monotonic clock. Camera frames can be stamped
+     * with a different clock (it varies by phone), so every frame is moved onto the sound's
+     * clock before it is stored. That keeps picture and sound in sync on any phone.
      */
-    private fun checkCameraClock(videoPtsUs: Long) {
-        clockChecked = true
-        val boot = SystemClock.elapsedRealtimeNanos() / 1000L
-        val mono = System.nanoTime() / 1000L
-        val useBoot = kotlin.math.abs(boot - videoPtsUs) < kotlin.math.abs(mono - videoPtsUs)
-        val a = audio ?: return
-        if (a.bootTimeClock != useBoot) {
-            Log.i(TAG, "camera clock is ${if (useBoot) "boot" else "monotonic"}, switching audio")
-            a.bootTimeClock = useBoot
-            synchronized(lock) { audioRing.clear() }
+    private fun retime(raw: Sample): Sample? {
+        if (videoOffsetUs == Long.MIN_VALUE || calFrames < CAL_FRAMES) {
+            val mono = System.nanoTime() / 1000L
+            val boot = SystemClock.elapsedRealtimeNanos() / 1000L
+            if (videoOffsetUs == Long.MIN_VALUE && calFrames == 0) {
+                val behindBoot = boot - raw.ptsUs
+                val behindMono = mono - raw.ptsUs
+                when {
+                    behindMono in 0..1_000_000L -> { videoOffsetUs = 0L; calFrames = CAL_FRAMES; Log.i(TAG, "camera clock: monotonic") }
+                    behindBoot in 0..1_000_000L -> { videoOffsetUs = mono - boot; calFrames = CAL_FRAMES; Log.i(TAG, "camera clock: boot") }
+                }
+            }
+            if (calFrames < CAL_FRAMES) {
+                // Unknown clock: measure. The smallest gap seen is the true offset plus a few ms.
+                val off = mono - raw.ptsUs
+                if (videoOffsetUs == Long.MIN_VALUE || off < videoOffsetUs) videoOffsetUs = off
+                calFrames++
+                if (calFrames == CAL_FRAMES) Log.i(TAG, "camera clock: measured offset ${videoOffsetUs}us")
+                return null // frames used for measuring are not kept
+            }
         }
+        return Sample(raw.data, raw.ptsUs + videoOffsetUs, raw.flags)
     }
 
     private fun onAudioSample(s: Sample) {
