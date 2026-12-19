@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="8dp">
+
+        <TextView style="@style/SettingHeader" android:text="THIS PHONE RECORDS IN" />
+
+        <RadioGroup
+            android:id="@+id/profileGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/profLand"
+                style="@style/SettingSwitch"
+                android:text="Landscape · 4K" />
+
+            <RadioButton
+                android:id="@+id/profPort"
+                style="@style/SettingSwitch"
+                android:text="Portrait · 1080p" />
+        </RadioGroup>
+
+        <TextView style="@style/SettingHeader" android:text="RECORDING" />
+
+        <Switch
+            android:id="@+id/swPreroll"
+            style="@style/SettingSwitch"
+            android:text="Pre-roll (keep the 10 s before each press)" />
+
+        <TextView
+            style="@style/SettingNote"
+            android:text="Catches the bite. Uses much more battery, because the camera keeps running while armed." />
+
+        <Switch
+            android:id="@+id/swBeep"
+            style="@style/SettingSwitch"
+            android:text="Beep on start / stop" />
+
+        <Switch
+            android:id="@+id/swFlash"
+            style="@style/SettingSwitch"
+            android:text="Flash light on start / stop" />
+
+        <TextView style="@style/SettingHeader" android:text="REMOTE BUTTON" />
+
+        <Switch
+            android:id="@+id/swBlack"
+            style="@style/SettingSwitch"
+            android:text="Black-screen mode" />
+
+        <TextView
+            style="@style/SettingNote"
+            android:text="Backup option. Only turn on if your remote doesn't work once the screen has gone off. Keeps the screen awake but fully black." />
+
+        <TextView style="@style/SettingHeader" android:text="PHONE" />
+
+        <Button
+            android:id="@+id/btnBattery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Allow all-day running" />
+
+        <Button
+            android:id="@+id/btnCheckUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Check for updates" />
+
+        <TextView
+            android:id="@+id/version"
+            style="@style/SettingNote"
+            android:layout_marginTop="10dp"
+            android:gravity="center" />
+    </LinearLayout>
+</ScrollView>
