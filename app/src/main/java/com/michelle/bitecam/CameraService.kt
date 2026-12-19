@@ -151,6 +151,11 @@ class CameraService : Service() {
     /** How the phone is physically held (0/90/180/270, clockwise), from the motion sensor. -1 = unknown. */
     @Volatile private var physicalOrientation = -1
     @Volatile private var videoOffsetUs = Long.MIN_VALUE
+    /** When record was pressed, on the same clock as the stored samples. */
+    @Volatile private var pressPtsUs = 0L
+    /** Ask the encoder for a key frame (a frame a clip can start on) as soon as possible. */
+    @Volatile private var needKeyFrame = false
+    private var lastKeyPtsUs = Long.MIN_VALUE
     @Volatile private var calFrames = 0
     private var orientationListener: OrientationEventListener? = null
     private var lastPress = 0L
@@ -272,6 +277,8 @@ class CameraService : Service() {
     fun startRecording() {
         if (isRecording) return
         recordStartedAt = SystemClock.elapsedRealtime()
+        pressPtsUs = System.nanoTime() / 1000L
+        needKeyFrame = true
         wantRecord = true
         updateWakeLock()
         ensurePipeline()
@@ -359,6 +366,7 @@ class CameraService : Service() {
         cameraReady = false
         videoOffsetUs = Long.MIN_VALUE
         calFrames = 0
+        lastKeyPtsUs = Long.MIN_VALUE
         main.post { startOrientationSensor() }
         try {
             val cm = getSystemService(CameraManager::class.java)
@@ -587,8 +595,19 @@ class CameraService : Service() {
                         buf.get(arr)
                         onVideoSample(Sample(arr, info.presentationTimeUs, info.flags))
                     }
+                    // Don't trust the phone to make a key frame every second: ask for one.
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                        lastKeyPtsUs = info.presentationTimeUs
+                    } else if (lastKeyPtsUs == Long.MIN_VALUE || info.presentationTimeUs - lastKeyPtsUs > 1_000_000L) {
+                        needKeyFrame = true
+                        lastKeyPtsUs = info.presentationTimeUs // don't ask again until next second
+                    }
                 }
                 codec.releaseOutputBuffer(index, false)
+                if (needKeyFrame) {
+                    needKeyFrame = false
+                    codec.setParameters(android.os.Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+                }
             } catch (e: IllegalStateException) {
                 // encoder is being shut down
             }
@@ -657,7 +676,13 @@ class CameraService : Service() {
         val vf = videoFormat ?: return
         val af = audioFormat
         if (af == null && !audioFailed) return
-        val vids = videoRing.snapshot()
+        var vids = videoRing.snapshot()
+        if (!preRollOn) {
+            // No pre-roll: begin on the first key frame from the moment of the press.
+            val i = vids.indexOfFirst { it.isKey && it.ptsUs >= pressPtsUs - 150_000L }
+            if (i < 0) return
+            vids = vids.subList(i, vids.size)
+        }
         if (vids.isEmpty() || !vids[0].isKey) return
         val start = vids[0].ptsUs
         val auds = if (af != null) audioRing.snapshot().filter { it.ptsUs >= start } else emptyList()
