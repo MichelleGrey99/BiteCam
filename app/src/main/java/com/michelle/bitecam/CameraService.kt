@@ -40,6 +40,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.Range
 import android.util.Size
+import android.view.OrientationEventListener
 import android.view.KeyEvent
 import android.view.Surface
 
@@ -146,6 +147,10 @@ class CameraService : Service() {
     private var forceHd = false
     @Volatile private var blinkInvert = false
     @Volatile private var deviceRotation = -1
+    /** How the phone is physically held (0/90/180/270, clockwise), from the motion sensor. -1 = unknown. */
+    @Volatile private var physicalOrientation = -1
+    private var clockChecked = false
+    private var orientationListener: OrientationEventListener? = null
     private var lastPress = 0L
 
     private val audioManager by lazy { getSystemService(AudioManager::class.java) }
@@ -169,7 +174,7 @@ class CameraService : Service() {
         createChannel()
         writer = ClipWriter(
             this,
-            onSaved = { _, durUs -> main.post { notice = "Clip saved (${fmtDur(durUs)}) · Movies/BiteCam"; maybeShutdown() } },
+            onSaved = { _, durUs -> main.post { notice = "Clip saved (${fmtDur(durUs)}) to Camera"; maybeShutdown() } },
             onError = { msg -> main.post { notice = msg; maybeShutdown() } },
         )
         setupMediaSession()
@@ -195,6 +200,7 @@ class CameraService : Service() {
         try { mediaSession.isActive = false; mediaSession.release() } catch (_: Exception) {}
         try { audioManager.unregisterAudioDeviceCallback(deviceCallback) } catch (_: Exception) {}
         clearSco()
+        stopOrientationSensor()
         camHandler.post {
             stopPipeline()
             codecThread.quitSafely()
@@ -349,6 +355,8 @@ class CameraService : Service() {
         }
         pipelineOn = true
         cameraReady = false
+        clockChecked = false
+        main.post { startOrientationSensor() }
         try {
             val cm = getSystemService(CameraManager::class.java)
             val id = cm.cameraIdList.firstOrNull {
@@ -403,6 +411,7 @@ class CameraService : Service() {
 
     private fun stopPipeline() {
         pipelineOn = false
+        main.post { stopOrientationSensor() }
         cameraReady = false
         try { session?.close() } catch (_: Exception) {}
         session = null
@@ -593,12 +602,30 @@ class CameraService : Service() {
     }
 
     private fun onVideoSample(s: Sample) {
+        if (!clockChecked) checkCameraClock(s.ptsUs)
         synchronized(lock) {
             videoRing.add(s)
             videoRing.trimVideo(if (preRollOn) PRE_ROLL_US else 0L)
             videoRing.firstPts()?.let { audioRing.trimBefore(it - 500_000) }
             if (muxing) writer.video(s)
             else if (wantRecord) tryBeginMux()
+        }
+    }
+
+    /**
+     * Phones don't always report honestly which clock the camera uses. Compare the first
+     * frame's time with both clocks and stamp the sound with whichever one matches.
+     */
+    private fun checkCameraClock(videoPtsUs: Long) {
+        clockChecked = true
+        val boot = SystemClock.elapsedRealtimeNanos() / 1000L
+        val mono = System.nanoTime() / 1000L
+        val useBoot = kotlin.math.abs(boot - videoPtsUs) < kotlin.math.abs(mono - videoPtsUs)
+        val a = audio ?: return
+        if (a.bootTimeClock != useBoot) {
+            Log.i(TAG, "camera clock is ${if (useBoot) "boot" else "monotonic"}, switching audio")
+            a.bootTimeClock = useBoot
+            synchronized(lock) { audioRing.clear() }
         }
     }
 
@@ -629,7 +656,27 @@ class CameraService : Service() {
         muxing = true
     }
 
+    private fun startOrientationSensor() {
+        if (orientationListener != null) return
+        val l = object : OrientationEventListener(this, android.hardware.SensorManager.SENSOR_DELAY_NORMAL) {
+            override fun onOrientationChanged(o: Int) {
+                if (o == ORIENTATION_UNKNOWN) return // lying flat: keep the last good reading
+                physicalOrientation = ((o + 45) / 90 % 4) * 90
+            }
+        }
+        if (l.canDetectOrientation()) { l.enable(); orientationListener = l }
+    }
+
+    private fun stopOrientationSensor() {
+        orientationListener?.disable()
+        orientationListener = null
+    }
+
     private fun orientationHint(): Int {
+        // Best: how the phone is actually held right now, from the motion sensor.
+        val phys = physicalOrientation
+        if (phys >= 0) return (sensorOrientation + phys) % 360
+        // Fallback: the screen's rotation, matched to the chosen setup.
         var r = deviceRotation
         if (prefs.landscape) {
             if (r != 90 && r != 270) r = 90

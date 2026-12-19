@@ -18,12 +18,18 @@ import android.util.Log
  * so picture and sound stay in sync, even over long sessions.
  */
 class AudioCapture(
-    private val bootTimeClock: Boolean,
+    initialBootClock: Boolean,
     private val onFormat: (MediaFormat) -> Unit,
     private val onSample: (Sample) -> Unit,
     private val onFailed: () -> Unit,
 ) {
     @Volatile private var running = false
+    /** Which clock to stamp audio with; the camera may use either. Can change while running. */
+    @Volatile var bootTimeClock: Boolean = initialBootClock
+        set(value) {
+            if (field != value) { field = value; clockChanged = true }
+        }
+    @Volatile private var clockChanged = false
     @Volatile private var record: AudioRecord? = null
     private var thread: Thread? = null
 
@@ -92,7 +98,6 @@ class AudioCapture(
         }
 
         val ts = AudioTimestamp()
-        val timebase = if (bootTimeClock) AudioTimestamp.TIMEBASE_BOOTTIME else AudioTimestamp.TIMEBASE_MONOTONIC
         val info = MediaCodec.BufferInfo()
         var framesRead = 0L
         var lastPts = -1L
@@ -110,6 +115,8 @@ class AudioCapture(
                         val want = (minOf(4096, buf.capacity()) / bytesPerFrame) * bytesPerFrame
                         val n = rec.read(buf, want)
                         if (n > 0) {
+                            if (clockChanged) { clockChanged = false; lastPts = -1L }
+                            val timebase = if (bootTimeClock) AudioTimestamp.TIMEBASE_BOOTTIME else AudioTimestamp.TIMEBASE_MONOTONIC
                             var pts = ptsFor(rec, ts, timebase, framesRead, rate, n / bytesPerFrame)
                             if (pts <= lastPts) pts = lastPts + 1
                             lastPts = pts

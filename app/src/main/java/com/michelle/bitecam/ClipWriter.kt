@@ -46,6 +46,8 @@ class ClipWriter(
     private var firstVideoPts = -1L
     private var lastVideoPts = 0L
     private var videoCount = 0
+    private var audioOffsetUs = 0L
+    private var audioChecked = false
 
     private val thread = Thread({ loop() }, "ClipWriter").apply { start() }
 
@@ -79,7 +81,8 @@ class ClipWriter(
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, name)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/BiteCam")
+                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/Camera")
+                put(MediaStore.Video.Media.DATE_TAKEN, System.currentTimeMillis())
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val u = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
@@ -97,6 +100,8 @@ class ClipWriter(
             firstVideoPts = -1L
             lastVideoPts = 0L
             videoCount = 0
+            audioOffsetUs = 0L
+            audioChecked = false
         } catch (e: Exception) {
             Log.e(TAG, "begin failed", e)
             onError("Couldn't save the clip: ${e.message}")
@@ -109,8 +114,19 @@ class ClipWriter(
         val track = if (job.isVideo) vTrack else aTrack
         if (track < 0) return
         val s = job.sample
+        var pts = s.ptsUs
+        if (!job.isVideo) {
+            // Safety net: if sound and picture are on different clocks, line the sound up with the picture.
+            if (!audioChecked && firstVideoPts >= 0) {
+                audioChecked = true
+                if (kotlin.math.abs(pts - lastVideoPts) > 3_000_000L) audioOffsetUs = lastVideoPts - pts
+            }
+            if (!audioChecked) return
+            pts += audioOffsetUs
+            if (pts < firstVideoPts) return
+        }
         val info = MediaCodec.BufferInfo()
-        info.set(0, s.data.size, s.ptsUs, s.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME)
+        info.set(0, s.data.size, pts, s.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME)
         try {
             m.writeSampleData(track, ByteBuffer.wrap(s.data), info)
             if (job.isVideo) {
