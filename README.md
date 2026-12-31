@@ -10,11 +10,12 @@ A simple fishing camera for tripod phones. Arm it, put the phone on the tripod, 
 | **Pre-roll** | Keeps the last 10 s in memory, so each clip starts 10 s before your press. You can switch it off in Settings to save battery. |
 | **Signals** | Start: 1 beep + 1 flash. Stop: 2 beeps + 2 flashes. You can switch each one off. |
 | **Two setups** | *Landscape · 4K* or *Portrait · 1080p*. You pick it once per phone. |
+| **Portrait copy** | Every landscape clip also gets a 9:16 portrait version (`…_portrait.mp4`) cut from the middle of the picture. It's made in the background just after the clip saves. You can switch it off in Settings. |
 | **Zoom & light** | Use the slider or pinch on the picture. **1×** resets the zoom. The ⚡ button turns the light on or off. |
 | **DJI Mic Mini 2** | When the receiver is plugged in, the app shows **DJI mic** in green and records from it automatically. |
 | **Updates** | The ⬇ button checks GitHub for a newer version, then downloads and installs it. |
 
-Clips save to **Movies/BiteCam** and show up in the Gallery.
+Clips save to the **Camera** album (DCIM/Camera), next to your normal videos.
 
 ---
 
@@ -53,7 +54,7 @@ Every time you change something and commit, GitHub builds a new version. On the 
 2. Press the power button so the screen goes off.
 3. Press the remote. You should hear 1 beep and see the light flash.
 4. Wait 5 seconds, then press again. You should hear 2 beeps and see 2 flashes.
-5. Open the Gallery and check that the clip is in **Movies/BiteCam**, about 15 seconds long (10 s of pre-roll + 5 s).
+5. Open the Gallery and check that the clip is in **Camera** (or Recents), about 15 seconds long (10 s of pre-roll + 5 s).
 
 **If nothing happens with the screen off:** open Settings in the app and turn on **Black-screen mode**. The screen then stays awake but goes fully black, and the remote always works. It uses a little more battery.
 
